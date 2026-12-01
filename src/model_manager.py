@@ -254,6 +254,8 @@ def main() -> None:
     parser.add_argument("--device", default=None, help="override settings.device")
     parser.add_argument("--retrain", action="store_true", help="train also on the original split")
     parser.add_argument("--max-epochs", type=int, default=None, help="override settings.max_epochs")
+    parser.add_argument("--download-only", action="store_true",
+                        help="only download the pretrained checkpoints and configs (no GPU needed)")
     args = parser.parse_args()
 
     ratios_list = {"original": [None], "transductive": [DEFAULT_RATIOS],
@@ -270,7 +272,11 @@ def main() -> None:
                 manager = ModelManager(model_name, data, config_path=args.config, device=args.device,
                                        retrain=args.retrain or None, max_epochs=args.max_epochs)
                 print(f"\n{'=' * 20} {manager} {'=' * 20}")
-                manager.load()
+                if args.download_only:
+                    manager.download_config()
+                    manager.download_checkpoint()
+                else:
+                    manager.load()
 
 
 if __name__ == "__main__":
