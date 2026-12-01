@@ -11,13 +11,14 @@
 # parallel and must not mine the same rules files at the same time.
 # A task trains its transductive model if no finished run exists (FINISHED marker in the run folder),
 # then runs conformal and diffusion; finished results are skipped, so a resubmitted task continues.
+# CPU only (normal partition): the models are pretrained / already trained. To train on the
+# transductive split use a GPU: sbatch --partition=accel_long --gpus=1 pipeline.slurm --split transductive --device cuda
 # Every step skips what is already on disk. Download the pretrained models / configs first on the
 # login node (compute nodes may have no internet):
 #   python src/model_manager.py --split both --download-only
 #SBATCH --job-name=pipeline
 #SBATCH --account=ec12
-#SBATCH --partition=accel_long
-#SBATCH --gpus=1
+#SBATCH --partition=normal
 #SBATCH --array=0-23,26
 #SBATCH --time=7-00:00:00
 #SBATCH --cpus-per-task=16
@@ -35,6 +36,6 @@ MODELS=(transe rotate complex distmult conve rescal)
 DATASET="${DATASETS[$((SLURM_ARRAY_TASK_ID / 6))]}"
 MODEL="${MODELS[$((SLURM_ARRAY_TASK_ID % 6))]}"
 echo "Task $SLURM_ARRAY_TASK_ID: $DATASET / $MODEL on $(hostname)"
-nvidia-smi --query-gpu=name,memory.total --format=csv
+export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK" MKL_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 
-python -u src/pipeline.py --dataset "$DATASET" --model "$MODEL" --device cuda "$@"
+python -u src/pipeline.py --dataset "$DATASET" --model "$MODEL" --device cpu "$@"
