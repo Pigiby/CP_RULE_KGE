@@ -74,13 +74,15 @@ def load_checkpoint(path: str | Path, device: str = "cpu") -> dict:
 
 
 def _config_from_checkpoint(checkpoint: dict, max_removed: int = 20) -> Config:
-    """Config.create_from(checkpoint), dropping the training keys this LibKGE no longer
-    has (e.g. train.loss_reduction in older checkpoints); they are not needed to score."""
+    """Config.create_from(checkpoint), dropping the keys of older checkpoints that this LibKGE
+    no longer has (e.g. train.loss_reduction) or has with another type (e.g.
+    entity_ranking.tie_handling, a string in old checkpoints): they are not needed to score."""
     for _ in range(max_removed):
         try:
             return Config.create_from(checkpoint)
-        except KeyError as exc:
-            match = re.search(r"Key '([^']+)' cannot be set", str(exc))
+        except (KeyError, ValueError) as exc:
+            match = (re.search(r"Key '([^']+)' cannot be set", str(exc))
+                     or re.search(r"key '([^']+)' has incorrect type", str(exc)))
             if not match:
                 raise
             *parents, last = match.group(1).split(".")
