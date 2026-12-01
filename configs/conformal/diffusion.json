@@ -64,6 +64,7 @@
     "calib",
     "test"
   ],
+  "top_k": 3,
   "fact_splits": [
     "train",
     "rule"
@@ -81,6 +82,7 @@
     "betas": "grid of beta in S_hat = (1 - beta) S + beta DT; beta = 0 is plain conformal prediction",
     "tune_runs": "random halves of valid (calibrate / evaluate) used to select beta: the smallest mean set size",
     "n_runs": "random calibration / test partitions of the pooled calib + test triples for the final results",
+    "top_k": "at every threshold, only the top_k most confident rules of each head relation (all their evidence positions); null = all",
     "fact_splits": "facts used to ground the rules (S~ = 0 for them); never calib / test, to keep exchangeability",
     "filter_splits": "known answers removed from the candidates of a query (as in conformal.json)",
     "max_valid_triples": "subsample of valid for tuning beta (null = all); the rule groundings are the slow part",

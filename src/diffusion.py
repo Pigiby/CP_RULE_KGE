@@ -7,7 +7,9 @@ are paired as swap pairs
 and every pair gives two evidence rules: R1 with evidence atom b_i, and R2 with evidence atom h
 (the atom at the same position i of its body). The evidence atom is the one that is swapped with
 the head. A pair is used at threshold t iff both its rules have confidence >= t, so the pairs are
-found once at the lowest threshold and every threshold is a subset of them.
+found once at the lowest threshold and every threshold is a subset of them. With top_k, at every
+threshold only the top_k rules (by confidence) of each head relation are kept, with all their
+evidence positions.
 
 Diffusing term.  For a query (k, r, ?) or (?, r, k) and a candidate c, the query atom is
 a = r(k, c) or r(c, k). For an evidence rule rho with head relation r, its assignments are the
@@ -137,7 +139,7 @@ class SwapDiffusion:
 
     def __init__(self, scorer: ScoreManager, rules: list[EvidenceRule], fact_splits: list[str],
                  thresholds: list[float], cache_rows: int = 1000, max_groundings: int = 100_000,
-                 batch_size: int = 64) -> None:
+                 batch_size: int = 64, top_k: int | None = None) -> None:
         self.model = scorer.model
         self.device = scorer.device
         self.n = scorer.num_entities
@@ -153,7 +155,8 @@ class SwapDiffusion:
             self.out[p][s].append(o)
             self.inn[p][o].append(s)
 
-        self.rules = [r for r in rules if r.pair_confidence >= self.thresholds[0]]
+        self.active = self._select(rules, self.thresholds, top_k)    # rule -> thresholds that use it
+        self.rules = [r for r in rules if self.active.get(r)]
         self.rules_by_head: dict[int, list[EvidenceRule]] = defaultdict(list)
         for rule in self.rules:
             self.rules_by_head[rule.head[0]].append(rule)
@@ -161,8 +164,29 @@ class SwapDiffusion:
         # (rule, direction) -> {(candidate, values of the evidence variables on the candidate's side)}
         self._free_side: dict[tuple[EvidenceRule, str], set[tuple[int, tuple[int, ...]]]] = {}
 
+    @staticmethod
+    def _select(rules: list[EvidenceRule], thresholds: list[float], top_k: int | None
+                ) -> dict[EvidenceRule, list[float]]:
+        """For every rule, the thresholds t that use it: pair_confidence >= t and, with top_k, the
+        rule (text) among the top_k most confident rules of its head relation with pair_confidence >= t."""
+        active: dict[EvidenceRule, list[float]] = defaultdict(list)
+        for t in thresholds:
+            eligible = [r for r in rules if r.pair_confidence >= t]
+            by_head: dict[int, dict[str, float]] = defaultdict(dict)
+            for r in eligible:
+                by_head[r.head[0]][r.text] = r.confidence
+            kept = set()
+            for texts in by_head.values():
+                ranked = sorted(texts, key=lambda x: (-texts[x], x))
+                kept.update(ranked[:top_k] if top_k is not None else ranked)
+            for r in eligible:
+                if r.text in kept:
+                    active[r].append(t)
+        return active
+
     def n_rules(self, threshold: float) -> int:
-        return sum(r.pair_confidence >= threshold for r in self.rules)
+        """Evidence rules (rule, position) used at this threshold."""
+        return sum(threshold in ts for ts in self.active.values())
 
     # ------------------------------------------------------------ evidence scores S~
     @torch.no_grad()
@@ -349,9 +373,7 @@ class SwapDiffusion:
             if term is None:
                 continue
             idx, values = term
-            for t in self.thresholds:
-                if rule.pair_confidence < t:
-                    break
+            for t in self.active[rule]:
                 den[t][idx] += rule.confidence
                 for fn in SCORE_FUNCTIONS:
                     num[(t, fn)][idx] += rule.confidence * values[fn]
@@ -531,7 +553,8 @@ def build_diffusion(scorer: ScoreManager, data: DataManager, learner: str, cfg: 
         print(f"no swap pairs in {path_rules} with confidence >= {min(thresholds)}")
         return None
     diffusion = SwapDiffusion(scorer, rules, cfg["fact_splits"], thresholds, cache_rows=cfg["cache_rows"],
-                              max_groundings=cfg["max_groundings"], batch_size=cfg["batch_size"])
+                              max_groundings=cfg["max_groundings"], batch_size=cfg["batch_size"],
+                              top_k=cfg.get("top_k"))
     print("evidence rules per threshold: " + ", ".join(f"{t:g}: {diffusion.n_rules(t)}" for t in diffusion.thresholds))
     return diffusion
 
