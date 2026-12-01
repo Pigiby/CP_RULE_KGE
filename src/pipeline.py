@@ -4,7 +4,8 @@
     2. models     KGE models: pretrained on the original split, trained on the other splits
                   (only if no finished training run exists)
     3. conformal  split CP with aps and 1 - p: coverage and efficiency over n_runs runs
-    4. diffusion  diffused CP with the swap rules of every learner, beta selected on valid
+    4. diffusion  diffused CP with the swap rules of every learner, for every confidence
+                  threshold of diffusion.json (min_confidences), beta selected on valid
 
 Every step skips what is already on disk (use --overwrite to recompute the CP results).
 The settings of each step are in its own config: configs/rule_learners/rule_learner.yaml,
@@ -63,27 +64,8 @@ def run_conformal(scorer: ScoreManager, data: DataManager, model_name: str, cfg:
 
 def run_diffusion(scorer: ScoreManager, data: DataManager, model_name: str, learner: str, cfg: dict,
                   n_runs: int, overwrite: bool) -> None:
-    out = ROOT / cfg.get("output_dir", "results/diffusion") / data.split_name / data.dataset
-    stem = f"{model_name}_{learner}"
-    if (out / f"{stem}_summary.csv").exists() and not overwrite:
-        print(f"diffusion results exist: {out / f'{stem}_summary.csv'}")
-        return
-    pairs = ROOT / cfg.get("rules_dir", "rules") / data.split_name / data.dataset / "swapped_rules" / f"{learner}_swap_pairs.txt"
-    if not pairs.exists():
-        print(f"skipping diffusion {stem}: no {pairs} (run the rules step)")
-        return
-    rules = diffusion.read_swap_rules(pairs, diffusion.read_relation_ids(scorer.folder))
-    if not rules:
-        print(f"skipping diffusion {stem}: no usable swap rules in {pairs}")
-        return
-    print(f"diffusion {stem}: {len(rules)} evidence rules")
-    swap = diffusion.SwapDiffusion(scorer, rules, cfg["fact_splits"], cache_rows=cfg["cache_rows"],
-                                   max_groundings=cfg["max_groundings"], batch_size=cfg["batch_size"])
-    tuning, runs, summary = diffusion.run_experiment(scorer, swap, cfg, n_runs)
-    _write_csv(tuning, out / f"{stem}_tuning.csv")
-    _write_csv(runs, out / f"{stem}_runs.csv")
-    _write_csv(summary, out / f"{stem}_summary.csv")
-    print(summary[summary["selected"] | (summary["beta"] == 0)].to_string(index=False))
+    """Diffused CP for every min_confidence of the config (see src/diffusion.py)."""
+    diffusion.run_and_save(scorer, data, model_name, learner, cfg, n_runs, overwrite)
 
 
 def main() -> None:

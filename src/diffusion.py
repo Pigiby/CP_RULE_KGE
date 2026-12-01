@@ -1,10 +1,13 @@
-"""Diffused conformal prediction with the swap rules.
+"""Diffused conformal prediction with the swap rules, for a sweep of confidence thresholds.
 
-Rules.  Every line of rules/<split>/<dataset>/swapped_rules/<learner>_swap_pairs.txt is a pair
+Rules.  The rules of rules/<split>/<dataset>/original_rules/<learner>_rules.txt (variables only)
+are paired as swap pairs
     R1 = h  <= b_1, ..., b_i, ..., b_n
     R2 = b_i <= b_1, ..., h,   ..., b_n          (written with the variables of R1)
-and gives two evidence rules: R1 with evidence atom b_i, and R2 with evidence atom h (the atom
-at the same position i of its body). The evidence atom is the one that is swapped with the head.
+and every pair gives two evidence rules: R1 with evidence atom b_i, and R2 with evidence atom h
+(the atom at the same position i of its body). The evidence atom is the one that is swapped with
+the head. A pair is used at threshold t iff both its rules have confidence >= t, so the pairs are
+found once at the lowest threshold and every threshold is a subset of them.
 
 Diffusing term.  For a query (k, r, ?) or (?, r, k) and a candidate c, the query atom is
 a = r(k, c) or r(c, k). For an evidence rule rho with head relation r, its assignments are the
@@ -15,19 +18,20 @@ atom b_ell being a fact (fact_splits); the evidence atom is free. Its score is
                                   query of b (filtered by the facts) and s the score function
                                   (1-p: 1 - P(b);  aps: mass of the answers at least as probable)
 and the evidence atom equal to the query atom itself is dropped (circular evidence). Then
-    DT_rho(a) = mean of S~ over the distinct evidence atoms of rho for a
-    DT(a)     = sum_rho conf_rho DT_rho(a) / sum_rho conf_rho      (rules with evidence for a)
-    S_hat(a)  = (1 - beta) S(a) + beta DT(a),     S_hat(a) = S(a) if no rule has evidence for a.
+    DT_rho(a)   = mean of S~ over the distinct evidence atoms of rho for a
+    DT_t(a)     = sum_rho conf_rho DT_rho(a) / sum_rho conf_rho   (rules of threshold t with evidence for a)
+    S_hat_t(a)  = (1 - beta) S(a) + beta DT_t(a),   S_hat_t(a) = S(a) if no rule has evidence for a.
+The groundings are computed once per query; each rule's DT_rho is added to every threshold it passes.
 
-beta is chosen on the validation triples: split CP is run on random halves of valid (tune_runs
-runs), and for each score function and alpha the beta with the smallest mean set size is kept
-(any beta keeps the coverage guarantee). The final runs on the pooled calib + test triples
-report every beta of the grid; the selected one is marked.
+beta is chosen on the validation triples, for every threshold, score function and alpha: split CP
+on random halves of valid (tune_runs runs), smallest mean set size (any beta keeps the coverage
+guarantee). The final runs on the pooled calib + test triples report every (threshold, beta);
+the selected beta of each threshold is marked.
 
-Results: <output_dir>/<split>/<dataset>/<model>_<learner>_tuning.csv   valid, mean per beta
+Results: <output_dir>/<split>/<dataset>/<model>_<learner>_tuning.csv   valid, mean per (threshold, beta)
          <output_dir>/<split>/<dataset>/<model>_<learner>_runs.csv     calib/test, one row per run
          <output_dir>/<split>/<dataset>/<model>_<learner>_summary.csv  mean and std over the runs
-         <output_dir>/summary.csv          selected beta and beta = 0 of every experiment
+         <output_dir>/summary.csv        selected beta and beta = 0 of every experiment and threshold
 """
 
 from __future__ import annotations
@@ -56,6 +60,7 @@ SCORE_FUNCTIONS = ("aps", "1-p")
 _ATOM_RE = re.compile(r"([^\s(),]+)\(([^,()]+),([^,()]+)\)")
 
 AtomT = tuple[int, str, str]                       # (relation id, subject variable, object variable)
+DTs = dict[float, dict[str, tuple[torch.Tensor, torch.Tensor]]]   # threshold -> fn -> (ids, DT)
 
 
 def load_diffusion_config(path: str | Path = DEFAULT_CONFIG) -> dict[str, Any]:
@@ -69,7 +74,8 @@ class EvidenceRule:
     head: AtomT
     body: tuple[AtomT, ...]
     position: int                                  # index of the evidence atom in the body
-    confidence: float
+    confidence: float                              # weight of the rule in DT
+    pair_confidence: float                         # used at thresholds <= this (min conf of its pair)
     text: str
 
     @property
@@ -77,7 +83,7 @@ class EvidenceRule:
         return self.body[self.position]
 
 
-def _parse_rule(text: str, position: int, confidence: float,
+def _parse_rule(text: str, position: int, confidence: float, pair_confidence: float,
                 relation_ids: dict[str, int]) -> EvidenceRule | None:
     """None for rules with constants, a repeated variable in an atom or an unknown relation."""
     atoms = _ATOM_RE.findall(text)
@@ -90,23 +96,25 @@ def _parse_rule(text: str, position: int, confidence: float,
         parsed.append((relation_ids[rel], a, b))
     if parsed[0][1] == parsed[0][2]:
         return None
-    return EvidenceRule(parsed[0], tuple(parsed[1:]), position, confidence, text)
+    return EvidenceRule(parsed[0], tuple(parsed[1:]), position, confidence, pair_confidence, text)
 
 
-def read_swap_rules(path: str | Path, relation_ids: dict[str, int]) -> list[EvidenceRule]:
-    """The evidence rules of a swap pairs file: R1 and R2 of every pair, evidence atom at `position`."""
-    rules: dict[tuple[str, int], EvidenceRule] = {}
-    with Path(path).open(encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("#") or not line.strip():
-                continue
-            cols = line.rstrip("\n").split("\t")
-            position = int(cols[0])
-            for conf, text in ((cols[3], cols[4]), (cols[7], cols[8])):
-                rule = _parse_rule(text, position, float(conf.replace(",", ".")), relation_ids)
-                if rule is not None:
-                    rules[(rule.text, position)] = rule
-    return list(rules.values())
+def evidence_rules(path_rules: str | Path, min_confidence: float,
+                   relation_ids: dict[str, int]) -> list[EvidenceRule]:
+    """The evidence rules (R1 and R2 of every swap pair) among the variables-only rules with
+    confidence >= min_confidence; a rule in several pairs keeps its best pair confidence."""
+    from rule_learner import find_swap_pairs, read_rules    # imports PyClause
+
+    rules = read_rules(path_rules, min_confidence=min_confidence, variables_only=True)
+    out: dict[tuple[str, int], EvidenceRule] = {}
+    for pair in find_swap_pairs(rules):
+        pair_conf = min(pair.rule.confidence, pair.partner.confidence)
+        for conf, text in ((pair.rule.confidence, pair.rule.text), (pair.partner.confidence, pair.text)):
+            rule = _parse_rule(text, pair.position, conf, pair_conf, relation_ids)
+            key = (text, pair.position)
+            if rule is not None and (key not in out or out[key].pair_confidence < pair_conf):
+                out[key] = rule
+    return list(out.values())
 
 
 def read_relation_ids(folder: Path) -> dict[str, int]:
@@ -124,14 +132,16 @@ def mass_above(probs: torch.Tensor) -> torch.Tensor:
 
 
 class SwapDiffusion:
-    """DT of every candidate of a query from the swap evidence rules (see the module docstring)."""
+    """DT of every candidate of a query from the swap evidence rules, for every threshold."""
 
     def __init__(self, scorer: ScoreManager, rules: list[EvidenceRule], fact_splits: list[str],
-                 cache_rows: int = 1000, max_groundings: int = 100_000, batch_size: int = 64) -> None:
+                 thresholds: list[float], cache_rows: int = 1000, max_groundings: int = 100_000,
+                 batch_size: int = 64) -> None:
         self.model = scorer.model
         self.device = scorer.device
         self.n = scorer.num_entities
         self.temperature = scorer.temperature
+        self.thresholds = sorted(float(t) for t in thresholds)
         self.cache_rows, self.max_groundings, self.batch_size = cache_rows, max_groundings, batch_size
 
         facts = {tuple(t) for split in dict.fromkeys(fact_splits) for t in scorer.triples(split).tolist()}
@@ -142,11 +152,14 @@ class SwapDiffusion:
             self.out[p][s].append(o)
             self.inn[p][o].append(s)
 
-        self.rules = rules
+        self.rules = [r for r in rules if r.pair_confidence >= self.thresholds[0]]
         self.rules_by_head: dict[int, list[EvidenceRule]] = defaultdict(list)
-        for rule in rules:
+        for rule in self.rules:
             self.rules_by_head[rule.head[0]].append(rule)
         self._rows: OrderedDict[tuple[int, str, int], dict[str, torch.Tensor]] = OrderedDict()
+
+    def n_rules(self, threshold: float) -> int:
+        return sum(r.pair_confidence >= threshold for r in self.rules)
 
     # ------------------------------------------------------------ evidence scores S~
     @torch.no_grad()
@@ -207,69 +220,80 @@ class SwapDiffusion:
                 for o in objects:
                     yield from self._ground(rest, {**binding, a: s, b: o})
 
-    # ------------------------------------------------------------ diffusing term
-    def dt(self, entity: int, relation: int, direction: str) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-        """fn -> (candidate ids with evidence, DT of those candidates) for the query
+    def rule_term(self, rule: EvidenceRule, entity: int, relation: int, direction: str
+                  ) -> tuple[torch.Tensor, dict[str, torch.Tensor]] | None:
+        """(candidates with evidence, fn -> DT_rho of those candidates), or None."""
+        hs, ho = rule.head[1], rule.head[2]
+        known, free = (hs, ho) if direction == "o" else (ho, hs)
+        ev_rel, ea, eb = rule.evidence
+        fact_atoms = [a for i, a in enumerate(rule.body) if i != rule.position]
+        groundings = islice(self._ground(fact_atoms, {known: entity}), self.max_groundings)
+
+        if not any(free in a[1:] for a in fact_atoms):
+            # the candidate only appears in the evidence atom: a whole S~ row per grounding
+            if free not in (ea, eb):
+                return None
+            other = eb if ea == free else ea
+            ev_dir = "s" if ea == free else "o"          # free at the subject: query (?, ev_rel, z)
+            zs = {g[other] for g in groundings if other in g}
+            if ev_rel == relation and ev_dir == direction:
+                zs.discard(entity)                       # the evidence atom is the query atom
+            if not zs:
+                return None
+            rows = self.rows(ev_rel, ev_dir, sorted(zs))
+            return torch.arange(self.n), {fn: rows[fn].double().mean(0) for fn in SCORE_FUNCTIONS}
+
+        # the candidate is bound by the facts: distinct evidence atoms (u, w) per candidate
+        atoms_by_c: dict[int, set[tuple[int, int]]] = defaultdict(set)
+        for g in groundings:
+            if ea not in g or eb not in g:
+                return None
+            c, u, w = g[free], g[ea], g[eb]
+            query_atom = (entity, c) if direction == "o" else (c, entity)
+            if ev_rel == relation and (u, w) == query_atom:
+                continue
+            atoms_by_c[c].add((u, w))
+        if not atoms_by_c:
+            return None
+        us = sorted({u for atoms in atoms_by_c.values() for u, _ in atoms})
+        u_index = {u: i for i, u in enumerate(us)}
+        rows = self.rows(ev_rel, "o", us)
+        cand, ui, wi = [], [], []
+        for c, atoms in atoms_by_c.items():
+            for u, w in atoms:
+                cand.append(c)
+                ui.append(u_index[u])
+                wi.append(w)
+        cand_t, ui_t, wi_t = torch.tensor(cand), torch.tensor(ui), torch.tensor(wi)
+        counts = torch.zeros(self.n, dtype=torch.float64).index_add_(0, cand_t, torch.ones(len(cand), dtype=torch.float64))
+        idx = torch.nonzero(counts > 0).squeeze(1)
+        terms = {}
+        for fn in SCORE_FUNCTIONS:
+            sums = torch.zeros(self.n, dtype=torch.float64).index_add_(0, cand_t, rows[fn][ui_t, wi_t].double())
+            terms[fn] = sums[idx] / counts[idx]
+        return idx, terms
+
+    def dt(self, entity: int, relation: int, direction: str) -> DTs:
+        """threshold -> fn -> (candidate ids with evidence, DT of those candidates) for the query
         (entity, relation, ?) ("o") or (?, relation, entity) ("s")."""
-        num = {fn: torch.zeros(self.n, dtype=torch.float64) for fn in SCORE_FUNCTIONS}
-        den = torch.zeros(self.n, dtype=torch.float64)
-
+        num = {(t, fn): torch.zeros(self.n, dtype=torch.float64) for t in self.thresholds for fn in SCORE_FUNCTIONS}
+        den = {t: torch.zeros(self.n, dtype=torch.float64) for t in self.thresholds}
         for rule in self.rules_by_head.get(relation, ()):
-            hs, ho = rule.head[1], rule.head[2]
-            known, free = (hs, ho) if direction == "o" else (ho, hs)
-            ev_rel, ea, eb = rule.evidence
-            fact_atoms = [a for i, a in enumerate(rule.body) if i != rule.position]
-            groundings = islice(self._ground(fact_atoms, {known: entity}), self.max_groundings)
-            free_in_facts = any(free in a[1:] for a in fact_atoms)
-
-            if not free_in_facts:
-                # the candidate only appears in the evidence atom: a whole S~ row per grounding
-                if free not in (ea, eb):
-                    continue
-                other = eb if ea == free else ea
-                ev_dir = "s" if ea == free else "o"          # free at the subject: query (?, ev_rel, z)
-                zs = {g[other] for g in groundings if other in g}
-                if ev_rel == relation and ev_dir == direction:
-                    zs.discard(entity)                       # the evidence atom is the query atom
-                if not zs:
-                    continue
-                rows = self.rows(ev_rel, ev_dir, sorted(zs))
-                for fn in SCORE_FUNCTIONS:
-                    num[fn] += rule.confidence * rows[fn].double().mean(0)
-                den += rule.confidence
+            term = self.rule_term(rule, entity, relation, direction)
+            if term is None:
                 continue
-
-            # the candidate is bound by the facts: distinct evidence atoms (u, w) per candidate
-            atoms_by_c: dict[int, set[tuple[int, int]]] = defaultdict(set)
-            for g in groundings:
-                if ea not in g or eb not in g:
+            idx, values = term
+            for t in self.thresholds:
+                if rule.pair_confidence < t:
                     break
-                c, u, w = g[free], g[ea], g[eb]
-                query_atom = (entity, c) if direction == "o" else (c, entity)
-                if ev_rel == relation and (u, w) == query_atom:
-                    continue
-                atoms_by_c[c].add((u, w))
-            if not atoms_by_c:
-                continue
-            us = sorted({u for atoms in atoms_by_c.values() for u, _ in atoms})
-            u_index = {u: i for i, u in enumerate(us)}
-            rows = self.rows(ev_rel, "o", us)
-            cand, ui, wi = [], [], []
-            for c, atoms in atoms_by_c.items():
-                for u, w in atoms:
-                    cand.append(c)
-                    ui.append(u_index[u])
-                    wi.append(w)
-            cand_t, ui_t, wi_t = torch.tensor(cand), torch.tensor(ui), torch.tensor(wi)
-            counts = torch.zeros(self.n, dtype=torch.float64).index_add_(0, cand_t, torch.ones(len(cand), dtype=torch.float64))
-            has = counts > 0
-            for fn in SCORE_FUNCTIONS:
-                sums = torch.zeros(self.n, dtype=torch.float64).index_add_(0, cand_t, rows[fn][ui_t, wi_t].double())
-                num[fn][has] += rule.confidence * sums[has] / counts[has]
-            den[has] += rule.confidence
-
-        idx = torch.nonzero(den > 0).squeeze(1)
-        return {fn: (idx, (num[fn][idx] / den[idx]).float()) for fn in SCORE_FUNCTIONS}
+                den[t][idx] += rule.confidence
+                for fn in SCORE_FUNCTIONS:
+                    num[(t, fn)][idx] += rule.confidence * values[fn]
+        out: DTs = {}
+        for t in self.thresholds:
+            idx = torch.nonzero(den[t] > 0).squeeze(1)
+            out[t] = {fn: (idx, (num[(t, fn)][idx] / den[t][idx]).float()) for fn in SCORE_FUNCTIONS}
+        return out
 
 
 # ---------------------------------------------------------------------------------- conformal
@@ -282,33 +306,36 @@ def cp_runs(scorer: ScoreManager, diffusion: SwapDiffusion, triples: torch.Tenso
             betas: list[float], alphas: list[float], score_functions: list[str], n_runs: int, seed: int,
             log_every: int = 500) -> pd.DataFrame:
     """Split CP with S_hat on `triples`, re-partitioned n_runs times (a fraction calib_fraction of
-    the triples calibrates). One row per (run, score function, beta, alpha)."""
+    the triples calibrates). One row per (run, threshold, score function, beta, alpha)."""
+    thresholds = diffusion.thresholds
     n_triples = len(triples)
     n_calib = int(round(calib_fraction * n_triples))
     n_queries = 2 * n_triples
 
-    # pass 1: true-answer statistics and the DT of every query (sparse)
+    # pass 1: true-answer statistics and the DT of every query and threshold (sparse)
     p_true = torch.empty(n_queries, dtype=torch.float64)
     above_true = torch.empty(n_queries, dtype=torch.float64)
-    dt_true = {fn: torch.full((n_queries,), float("nan"), dtype=torch.float64) for fn in score_functions}
-    dt_sparse: list[dict[str, tuple[torch.Tensor, torch.Tensor]]] = [{} for _ in range(n_queries)]
-    n_support = torch.zeros(n_queries)
+    dt_true = {(t, f): torch.full((n_queries,), float("nan"), dtype=torch.float64)
+               for t in thresholds for f in score_functions}
+    n_support = {t: torch.zeros(n_queries) for t in thresholds}
+    dt_sparse: list[DTs] = [{} for _ in range(n_queries)]
     for offset, true, probs, _ in scorer.batches(triples):
         above = mass_above(probs)
         p_true[offset:offset + len(true)] = probs.gather(1, true[:, None]).squeeze(1).double().cpu()
         above_true[offset:offset + len(true)] = above.gather(1, true[:, None]).squeeze(1).cpu()
         direction = "o" if offset < n_triples else "s"
-        for i, t in enumerate(true.tolist()):
+        for i, answer in enumerate(true.tolist()):
             j = offset + i
             s, p, o = triples[j % n_triples].tolist()
-            dt = diffusion.dt(s if direction == "o" else o, p, direction)
-            dt_sparse[j] = dt
-            for fn in score_functions:
-                idx, val = dt[fn]
-                hit = (idx == t).nonzero()
-                if len(hit):
-                    dt_true[fn][j] = float(val[hit[0, 0]])
-            n_support[j] = len(dt[score_functions[0]][0])
+            dts = diffusion.dt(s if direction == "o" else o, p, direction)
+            dt_sparse[j] = dts
+            for t in thresholds:
+                for f in score_functions:
+                    idx, val = dts[t][f]
+                    hit = (idx == answer).nonzero()
+                    if len(hit):
+                        dt_true[(t, f)][j] = float(val[hit[0, 0]])
+                n_support[t][j] = len(dts[t][score_functions[0]][0])
             if log_every and (j + 1) % log_every == 0:
                 print(f"  DT of {j + 1}/{n_queries} queries")
 
@@ -324,56 +351,60 @@ def cp_runs(scorer: ScoreManager, diffusion: SwapDiffusion, triples: torch.Tenso
     test_mask = ~calib_mask
 
     base_true = {"1-p": (1 - p_true).expand(n_runs, -1), "aps": above_true + noise * p_true}
-    true_scores = {(f, b): _diffuse(base_true[f], dt_true[f].expand(n_runs, -1), b)
-                   for f in score_functions for b in betas}
-    thresholds = {(f, b, a): torch.tensor([conformal_threshold(true_scores[(f, b)][r][calib_mask[r]], a)
-                                           for r in range(n_runs)], dtype=torch.float64)
-                  for f in score_functions for b in betas for a in alphas}
+    true_scores = {(t, f, b): _diffuse(base_true[f], dt_true[(t, f)].expand(n_runs, -1), b)
+                   for t in thresholds for f in score_functions for b in betas}
+    cp_thresholds = {(t, f, b, a): torch.tensor([conformal_threshold(true_scores[(t, f, b)][r][calib_mask[r]], a)
+                                                 for r in range(n_runs)], dtype=torch.float64)
+                     for t in thresholds for f in score_functions for b in betas for a in alphas}
 
-    # pass 2: set sizes of every query under every threshold
-    sizes = {key: torch.empty(n_runs, n_queries, dtype=torch.long) for key in thresholds}
+    # pass 2: set sizes of every query under every conformal threshold
+    sizes = {key: torch.empty(n_runs, n_queries, dtype=torch.long) for key in cp_thresholds}
     for offset, true, probs, candidates in scorer.batches(triples):
         batch = range(offset, offset + len(true))
         probs = probs.double()
         above = mass_above(probs)
         for f in score_functions:
-            dt = torch.full_like(probs, float("nan"))
-            for i, j in enumerate(batch):
-                idx, val = dt_sparse[j][f]
-                dt[i, idx.to(probs.device)] = val.to(probs.device, torch.float64)
-            for r in range(n_runs):
-                if f == "1-p":
-                    base = 1 - probs
-                else:
-                    base = above + noise[r, offset:offset + len(true)].to(probs.device)[:, None] * probs
-                for b in betas:
-                    hat = _diffuse(base, dt, b)
-                    for a in alphas:
-                        inside = (hat <= float(thresholds[(f, b, a)][r])) & candidates
-                        sizes[(f, b, a)][r, offset:offset + len(true)] = inside.sum(1).cpu()
+            bases = [1 - probs] if f == "1-p" else None
+            for t in thresholds:
+                dt = torch.full_like(probs, float("nan"))
+                for i, j in enumerate(batch):
+                    idx, val = dt_sparse[j][t][f]
+                    dt[i, idx.to(probs.device)] = val.to(probs.device, torch.float64)
+                for r in range(n_runs):
+                    base = bases[0] if f == "1-p" else \
+                        above + noise[r, offset:offset + len(true)].to(probs.device)[:, None] * probs
+                    for b in betas:
+                        hat = _diffuse(base, dt, b)
+                        for a in alphas:
+                            inside = (hat <= float(cp_thresholds[(t, f, b, a)][r])) & candidates
+                            sizes[(t, f, b, a)][r, offset:offset + len(true)] = inside.sum(1).cpu()
 
     rows = []
-    for (f, b, a), thr in thresholds.items():
+    for (t, f, b, a), thr in cp_thresholds.items():
         for r in range(n_runs):
-            covered = true_scores[(f, b)][r][test_mask[r]] <= thr[r]
-            size = sizes[(f, b, a)][r][test_mask[r]].double()
+            covered = true_scores[(t, f, b)][r][test_mask[r]] <= thr[r]
+            size = sizes[(t, f, b, a)][r][test_mask[r]].double()
             rows.append({
-                "run": r, "seed": seed + r, "score_function": f, "beta": b, "alpha": a,
+                "run": r, "seed": seed + r, "min_confidence": t, "n_rules": diffusion.n_rules(t),
+                "score_function": f, "beta": b, "alpha": a,
                 "threshold": float(thr[r]),
                 "coverage": float(covered.double().mean()),
                 "size_mean": float(size.mean()),
                 "size_median": float(size.median()),
                 "empty_fraction": float((size == 0).double().mean()),
-                "dt_true_fraction": float((~torch.isnan(dt_true[f][test_mask[r]])).double().mean()),
-                "dt_support_mean": float(n_support[test_mask[r]].mean()),
+                "dt_true_fraction": float((~torch.isnan(dt_true[(t, f)][test_mask[r]])).double().mean()),
+                "dt_support_mean": float(n_support[t][test_mask[r]].mean()),
                 "n_calib_queries": int(calib_mask[r].sum()),
                 "n_test_queries": int(test_mask[r].sum()),
             })
     return pd.DataFrame(rows)
 
 
+GROUP = ["min_confidence", "n_rules", "score_function", "beta", "alpha"]
+
+
 def summarize(runs: pd.DataFrame) -> pd.DataFrame:
-    return (runs.groupby(["score_function", "beta", "alpha"])
+    return (runs.groupby(GROUP)
             .agg(coverage_mean=("coverage", "mean"), coverage_std=("coverage", "std"),
                  size_mean=("size_mean", "mean"), size_std=("size_mean", "std"),
                  size_median=("size_median", "mean"), empty_fraction=("empty_fraction", "mean"),
@@ -383,13 +414,18 @@ def summarize(runs: pd.DataFrame) -> pd.DataFrame:
             .reset_index())
 
 
-def select_beta(tuning: pd.DataFrame) -> dict[tuple[str, float], float]:
-    """(score function, alpha) -> the beta with the smallest mean set size on valid (smallest beta on ties)."""
+def select_beta(tuning: pd.DataFrame) -> dict[tuple[float, str, float], float]:
+    """(threshold, score function, alpha) -> beta with the smallest mean set size on valid (smallest beta on ties)."""
     best = {}
-    for (f, a), group in tuning.groupby(["score_function", "alpha"]):
-        group = group.sort_values(["size_mean", "beta"])
-        best[(f, a)] = float(group.iloc[0]["beta"])
+    for (t, f, a), group in tuning.groupby(["min_confidence", "score_function", "alpha"]):
+        best[(t, f, a)] = float(group.sort_values(["size_mean", "beta"]).iloc[0]["beta"])
     return best
+
+
+def _mark(df: pd.DataFrame, best: dict) -> pd.DataFrame:
+    df["selected"] = [best[(t, f, a)] == b for t, f, b, a in
+                      zip(df.min_confidence, df.score_function, df.beta, df.alpha)]
+    return df
 
 
 def subsample(triples: torch.Tensor, max_triples: int | None, seed: int) -> torch.Tensor:
@@ -408,16 +444,47 @@ def run_experiment(scorer: ScoreManager, diffusion: SwapDiffusion, cfg: dict[str
     print(f"tuning beta on {len(valid)} valid triples")
     tuning = summarize(cp_runs(scorer, diffusion, valid, 0.5, betas, alphas, fns, cfg["tune_runs"], seed))
     best = select_beta(tuning)
-    tuning["selected"] = [best[(f, a)] == b for f, b, a in zip(tuning.score_function, tuning.beta, tuning.alpha)]
 
     calib, test = scorer.triples("calib"), scorer.triples("test")
     pooled = subsample(torch.cat([calib, test]), cfg.get("max_test_triples"), seed)
     print(f"conformal prediction on {len(pooled)} calib + test triples, {n_runs} runs")
     runs = cp_runs(scorer, diffusion, pooled, len(calib) / (len(calib) + len(test)),
                    betas, alphas, fns, n_runs, seed)
-    summary = summarize(runs)
-    summary["selected"] = [best[(f, a)] == b for f, b, a in zip(summary.score_function, summary.beta, summary.alpha)]
-    return tuning, runs, summary
+    return _mark(tuning, best), runs, _mark(summarize(runs), best)
+
+
+def build_diffusion(scorer: ScoreManager, data: DataManager, learner: str, cfg: dict[str, Any]) -> SwapDiffusion | None:
+    """SwapDiffusion with the evidence rules of `learner` on this split, or None if there are none."""
+    path_rules = ROOT / cfg.get("rules_dir", "rules") / data.split_name / data.dataset / "original_rules" / f"{learner}_rules.txt"
+    if not path_rules.exists():
+        print(f"no rules file {path_rules} (run the rules step of src/pipeline.py)")
+        return None
+    thresholds = cfg["min_confidences"]
+    rules = evidence_rules(path_rules, min(thresholds), read_relation_ids(scorer.folder))
+    if not rules:
+        print(f"no swap pairs in {path_rules} with confidence >= {min(thresholds)}")
+        return None
+    diffusion = SwapDiffusion(scorer, rules, cfg["fact_splits"], thresholds, cache_rows=cfg["cache_rows"],
+                              max_groundings=cfg["max_groundings"], batch_size=cfg["batch_size"])
+    print("evidence rules per threshold: " + ", ".join(f"{t:g}: {diffusion.n_rules(t)}" for t in diffusion.thresholds))
+    return diffusion
+
+
+def run_and_save(scorer: ScoreManager, data: DataManager, model_name: str, learner: str,
+                 cfg: dict[str, Any], n_runs: int, overwrite: bool) -> None:
+    out = ROOT / cfg.get("output_dir", "results/diffusion") / data.split_name / data.dataset
+    stem = f"{model_name}_{learner}"
+    if (out / f"{stem}_summary.csv").exists() and not overwrite:
+        print(f"diffusion results exist: {out / f'{stem}_summary.csv'} (--overwrite to recompute)")
+        return
+    diffusion = build_diffusion(scorer, data, learner, cfg)
+    if diffusion is None:
+        return
+    tuning, runs, summary = run_experiment(scorer, diffusion, cfg, n_runs)
+    _write_csv(tuning, out / f"{stem}_tuning.csv")
+    _write_csv(runs, out / f"{stem}_runs.csv")
+    _write_csv(summary, out / f"{stem}_summary.csv")
+    print(summary[summary["selected"] | (summary["beta"] == 0)].to_string(index=False))
 
 
 def collect_summaries(output_dir: Path) -> None:
@@ -448,10 +515,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_diffusion_config(args.config)
-    output_dir = ROOT / cfg.get("output_dir", "results/diffusion")
-    rules_dir = ROOT / cfg.get("rules_dir", "rules")
     n_runs = args.n_runs or cfg["n_runs"]
-
     for dataset in args.dataset or cfg["datasets"]:
         for split in args.split or cfg["splits"]:
             data = DataManager(dataset, ratios=SPLIT_RATIOS[split])
@@ -464,36 +528,13 @@ def main() -> None:
                 if not manager.use_pretrained and not manager.finished_runs():
                     print(f"skipping {split} / {dataset} / {model_name}: no trained model in {manager.run_dir}")
                     continue
-                scorer = None
+                scorer = ScoreManager(manager, temperature=cfg["temperature"],
+                                      filter_splits=cfg["filter_splits"], batch_size=cfg["batch_size"])
                 for learner in args.learner or cfg["learners"]:
-                    out = output_dir / data.split_name / dataset
-                    stem = f"{model_name}_{learner}"
-                    if (out / f"{stem}_summary.csv").exists() and not args.overwrite:
-                        print(f"skipping {split} / {dataset} / {stem}: results exist (--overwrite to recompute)")
-                        continue
-                    pairs = rules_dir / data.split_name / dataset / "swapped_rules" / f"{learner}_swap_pairs.txt"
-                    if not pairs.exists():
-                        print(f"skipping {split} / {dataset} / {stem}: no {pairs}")
-                        continue
-                    if scorer is None:
-                        scorer = ScoreManager(manager, temperature=cfg["temperature"],
-                                              filter_splits=cfg["filter_splits"], batch_size=cfg["batch_size"])
-                    rules = read_swap_rules(pairs, read_relation_ids(scorer.folder))
-                    if not rules:
-                        print(f"skipping {split} / {dataset} / {stem}: no usable swap rules in {pairs}")
-                        continue
+                    print(f"\n{'=' * 20} {split} / {dataset} / {model_name} / {learner} {'=' * 20}")
+                    run_and_save(scorer, data, model_name, learner, cfg, n_runs, args.overwrite)
 
-                    print(f"\n{'=' * 20} {split} / {dataset} / {stem}: {len(rules)} evidence rules {'=' * 20}")
-                    diffusion = SwapDiffusion(scorer, rules, cfg["fact_splits"], cache_rows=cfg["cache_rows"],
-                                              max_groundings=cfg["max_groundings"], batch_size=cfg["batch_size"])
-                    tuning, runs, summary = run_experiment(scorer, diffusion, cfg, n_runs)
-                    _write_csv(tuning, out / f"{stem}_tuning.csv")
-                    _write_csv(runs, out / f"{stem}_runs.csv")
-                    _write_csv(summary, out / f"{stem}_summary.csv")
-                    print(summary[summary["selected"] | (summary["beta"] == 0)].to_string(index=False))
-
-    collect_summaries(output_dir)
-    print(f"\nselected beta and beta = 0 of every experiment in {output_dir / 'summary.csv'}")
+    collect_summaries(ROOT / cfg.get("output_dir", "results/diffusion"))
 
 
 if __name__ == "__main__":
