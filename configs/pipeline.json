@@ -1,0 +1,13 @@
+{
+  "datasets": ["fb15k", "fb15k-237", "wn18", "wnrr", "yago3-10"],
+  "splits": ["original", "transductive"],
+  "models": ["transe", "rotate", "complex", "distmult", "conve", "rescal"],
+  "learners": ["amie", "anyburl"],
+  "steps": ["rules", "models", "conformal", "diffusion"],
+  "n_runs": 50,
+
+  "help": {
+    "steps": "rules: mine AMIE / AnyBURL rules and swap pairs (configs/rule_learners); models: download or train the KGE models (configs/models/models.json); conformal: CP with aps and 1-p (configs/conformal/conformal.json); diffusion: diffused CP with the swap rules, beta selected on valid (configs/conformal/diffusion.json)",
+    "n_runs": "overrides n_runs of conformal.json and diffusion.json (null = theirs)"
+  }
+}

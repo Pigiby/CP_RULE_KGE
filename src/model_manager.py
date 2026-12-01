@@ -28,7 +28,6 @@ import yaml
 from kge import Config, Dataset
 from kge.job import Job
 from kge.model import KgeModel
-from kge.util.io import load_checkpoint
 
 from data_manager import DATA_DIR, DEFAULT_RATIOS, SPLITS, DataManager, Triple
 
@@ -57,6 +56,21 @@ def _download(url: str, path: Path) -> Path:
         print(f"downloading {url}")
         urllib.request.urlretrieve(url, path)
     return path
+
+
+def load_checkpoint(path: str | Path, device: str = "cpu") -> dict:
+    """kge.util.io.load_checkpoint with weights_only=False: since torch 2.6 torch.load only
+    accepts plain tensors by default, while LibKGE checkpoints also store the Config and the
+    torch version. The checkpoints are our own runs or the official LibKGE ones."""
+    path = Path(path)
+    if not path.exists():
+        raise IOError(f"Specified checkpoint file {path} does not exist.")
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    if device is not None and "config" in checkpoint:
+        checkpoint["config"].set("job.device", device)
+    checkpoint["file"] = str(path)
+    checkpoint["folder"] = str(path.parent)
+    return checkpoint
 
 
 def _config_from_checkpoint(checkpoint: dict, max_removed: int = 20) -> Config:

@@ -1,0 +1,27 @@
+{
+  "datasets": ["fb15k", "fb15k-237", "wn18", "wnrr", "yago3-10"],
+  "models": ["transe", "rotate", "complex", "distmult", "conve", "rescal"],
+  "splits": ["original", "transductive"],
+
+  "alphas": [0.1],
+  "score_functions": ["aps", "1-p"],
+  "n_runs": 50,
+  "seed": 0,
+
+  "temperature": 1.0,
+  "filter_splits": ["train", "rule", "valid", "calib", "test"],
+  "batch_size": 256,
+
+  "output_dir": "results/conformal",
+
+  "help": {
+    "splits": "original | transductive (see src/data_manager.py)",
+    "alphas": "miscoverage levels: target coverage is 1 - alpha",
+    "score_functions": "aps = randomized adaptive prediction sets: sum of the probabilities above the true answer + u * p(true); 1-p = 1 - p(true)",
+    "n_runs": "random calibration / test partitions of the pooled calib + test triples (same sizes as the split); run r uses seed + r",
+    "temperature": "softmax temperature applied to the model scores",
+    "filter_splits": "known answers of a query (removed from its candidates, the true answer is kept)",
+    "batch_size": "queries scored at once on the GPU",
+    "output_dir": "<output_dir>/<split>/<dataset>/<model>_{runs,summary}.csv and <output_dir>/summary.csv"
+  }
+}

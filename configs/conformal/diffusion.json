@@ -1,0 +1,39 @@
+{
+  "datasets": ["fb15k", "fb15k-237", "wn18", "wnrr", "yago3-10"],
+  "models": ["transe", "rotate", "complex", "distmult", "conve", "rescal"],
+  "learners": ["amie", "anyburl"],
+  "splits": ["original", "transductive"],
+
+  "alphas": [0.1],
+  "score_functions": ["aps", "1-p"],
+  "betas": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+  "n_runs": 50,
+  "tune_runs": 10,
+  "seed": 0,
+
+  "temperature": 1.0,
+  "filter_splits": ["train", "rule", "valid", "calib", "test"],
+  "fact_splits": ["train", "rule"],
+  "batch_size": 64,
+  "max_valid_triples": 1000,
+  "max_test_triples": 2000,
+  "max_groundings": 100000,
+  "cache_rows": 1000,
+
+  "rules_dir": "rules",
+  "output_dir": "results/diffusion",
+
+  "help": {
+    "learners": "swap pairs of rules/<split>/<dataset>/swapped_rules/<learner>_swap_pairs.txt",
+    "betas": "grid of beta in S_hat = (1 - beta) S + beta DT; beta = 0 is plain conformal prediction",
+    "tune_runs": "random halves of valid (calibrate / evaluate) used to select beta: the smallest mean set size",
+    "n_runs": "random calibration / test partitions of the pooled calib + test triples for the final results",
+    "fact_splits": "facts used to ground the rules (S~ = 0 for them); never calib / test, to keep exchangeability",
+    "filter_splits": "known answers removed from the candidates of a query (as in conformal.json)",
+    "max_valid_triples": "subsample of valid for tuning beta (null = all); the rule groundings are the slow part",
+    "max_test_triples": "subsample of the pooled calib + test triples (null = all)",
+    "max_groundings": "at most this many groundings per (query, rule)",
+    "cache_rows": "evidence S~ rows kept in memory (each is 2 x num_entities floats)",
+    "output_dir": "<output_dir>/<split>/<dataset>/<model>_<learner>_{tuning,runs,summary}.csv and <output_dir>/summary.csv"
+  }
+}

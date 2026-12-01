@@ -173,3 +173,16 @@ scores = model.score_spo(*manager.to_ids(data["test"][:10]).T, direction="o")
 
 yago3-10 only has a pretrained `complex` in LibKGE, so the other models have no hyper-parameters for it.
 
+## Conformal prediction
+
+`src/score_manager.py` turns the scores of a model into probabilities: for a query `(s, p, ?)` or `(?, p, o)` it takes a softmax over the filtered candidates, i.e. all entities except the known answers of the query (triples of `filter_splits`), the true answer always kept.
+
+`src/conformal.py` runs split conformal prediction with two score functions, `aps` (randomized adaptive prediction sets) and `1-p`. The calib and test triples are pooled and re-partitioned `n_runs` times (seed + r), and it reports coverage and mean set size (efficiency), mean and std over the runs. Settings are in `configs/conformal/conformal.json`.
+
+```bash
+python src/conformal.py --dataset wnrr --model transe --split original
+sbatch run_conformal.slurm          # every dataset on the GPU
+```
+
+Results: `results/conformal/<split>/<dataset>/<model>_runs.csv` (one row per run), `<model>_summary.csv` (mean and std) and `results/conformal/summary.csv` (all of them).
+
