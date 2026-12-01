@@ -6,7 +6,7 @@
 #   python src/model_manager.py --split both --download-only
 #SBATCH --job-name=pipeline
 #SBATCH --account=ec12
-#SBATCH --partition=accel
+#SBATCH --partition=accel_long
 #SBATCH --gpus=1
 #SBATCH --array=0-4
 #SBATCH --time=7-00:00:00
