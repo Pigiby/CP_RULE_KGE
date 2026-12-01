@@ -1,6 +1,12 @@
 #!/bin/bash
-# Whole pipeline for one dataset: rules -> models -> conformal -> diffused conformal (amie + anyburl).
-#   task: 0 fb15k, 1 fb15k-237, 2 wn18, 3 wnrr, 4 yago3-10
+# Whole pipeline for one (dataset, model): rules -> models -> conformal -> diffused conformal (amie + anyburl),
+# on both splits of configs/pipeline.json.
+#   task = 6 * dataset + model
+#   dataset: 0 fb15k, 1 fb15k-237, 2 wn18, 3 wnrr, 4 yago3-10
+#   model:   0 transe, 1 rotate, 2 complex, 3 distmult, 4 conve, 5 rescal   (yago3-10: only complex = task 26)
+# e.g. --array=18-23 = every model on wnrr, --array=2,8,14,20,26 = complex on every dataset.
+# Mine the rules first (run_rules.slurm): tasks of the same dataset run in parallel and must not
+# mine the same rules files at the same time.
 # Every step skips what is already on disk. Download the pretrained models / configs first on the
 # login node (compute nodes may have no internet):
 #   python src/model_manager.py --split both --download-only
@@ -8,7 +14,7 @@
 #SBATCH --account=ec12
 #SBATCH --partition=accel_long
 #SBATCH --gpus=1
-#SBATCH --array=0-4
+#SBATCH --array=0-23,26
 #SBATCH --time=7-00:00:00
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=128G
@@ -21,8 +27,10 @@ module load Python/3.11.3-GCCcore-12.3.0 Java/17.0.6
 source venv/bin/activate
 
 DATASETS=(fb15k fb15k-237 wn18 wnrr yago3-10)
-DATASET="${DATASETS[$SLURM_ARRAY_TASK_ID]}"
-echo "Task $SLURM_ARRAY_TASK_ID: $DATASET on $(hostname)"
+MODELS=(transe rotate complex distmult conve rescal)
+DATASET="${DATASETS[$((SLURM_ARRAY_TASK_ID / 6))]}"
+MODEL="${MODELS[$((SLURM_ARRAY_TASK_ID % 6))]}"
+echo "Task $SLURM_ARRAY_TASK_ID: $DATASET / $MODEL on $(hostname)"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 
-python -u src/pipeline.py --dataset "$DATASET" --device cuda "$@"
+python -u src/pipeline.py --dataset "$DATASET" --model "$MODEL" --device cuda "$@"
