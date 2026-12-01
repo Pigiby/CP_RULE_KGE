@@ -15,7 +15,8 @@ groundings sigma of the body with the head mapped to a and every body atom excep
 atom b_ell being a fact (fact_splits); the evidence atom is free. Its score is
     S~(b) = 0                     if b is a fact
     S~(b) = s(P(b))               otherwise, with P the model's softmax over the answers of the
-                                  query of b (filtered by the facts) and s the score function
+                                  query of b anchored on the query's known side, (u, b, ?) or
+                                  (?, b, w), filtered by the facts, and s the score function
                                   (1-p: 1 - P(b);  aps: mass of the answers at least as probable)
 and the evidence atom equal to the query atom itself is dropped (circular evidence). Then
     DT_rho(a)   = mean of S~ over the distinct evidence atoms of rho for a
@@ -157,6 +158,8 @@ class SwapDiffusion:
         for rule in self.rules:
             self.rules_by_head[rule.head[0]].append(rule)
         self._rows: OrderedDict[tuple[int, str, int], dict[str, torch.Tensor]] = OrderedDict()
+        # (rule, direction) -> {(candidate, values of the evidence variables on the candidate's side)}
+        self._free_side: dict[tuple[EvidenceRule, str], set[tuple[int, tuple[int, ...]]]] = {}
 
     def n_rules(self, threshold: float) -> int:
         return sum(r.pair_confidence >= threshold for r in self.rules)
@@ -197,6 +200,21 @@ class SwapDiffusion:
         return out
 
     # ------------------------------------------------------------ groundings
+    @staticmethod
+    def _connected(atoms: list[AtomT], start: str) -> list[AtomT]:
+        """The atoms linked to the variable `start` through shared variables."""
+        reached, piece, rest = {start}, [], list(atoms)
+        changed = True
+        while changed:
+            changed = False
+            for atom in list(rest):
+                if atom[1] in reached or atom[2] in reached:
+                    piece.append(atom)
+                    rest.remove(atom)
+                    reached.update(atom[1:])
+                    changed = True
+        return piece
+
     def _ground(self, atoms: list[AtomT], binding: dict[str, int]) -> Iterator[dict[str, int]]:
         """Assignments of the variables of `atoms` (extending `binding`) that make every atom a fact."""
         if not atoms:
@@ -240,30 +258,78 @@ class SwapDiffusion:
                 zs.discard(entity)                       # the evidence atom is the query atom
             if not zs:
                 return None
-            rows = self.rows(ev_rel, ev_dir, sorted(zs))
-            return torch.arange(self.n), {fn: rows[fn].double().mean(0) for fn in SCORE_FUNCTIONS}
+            zs = sorted(zs)
+            rows = self.rows(ev_rel, ev_dir, zs)
+            idx = torch.arange(self.n)
+            terms = {fn: rows[fn].double().mean(0) for fn in SCORE_FUNCTIONS}
+            if ev_rel == relation and ev_dir != direction and entity in zs:
+                # the evidence atom of candidate c = entity with z = entity is the query atom r(entity, entity)
+                others = [i for i, z in enumerate(zs) if z != entity]
+                if others:
+                    for fn in SCORE_FUNCTIONS:
+                        terms[fn][entity] = rows[fn][others, entity].double().mean()
+                else:
+                    keep = idx != entity
+                    idx, terms = idx[keep], {fn: v[keep] for fn, v in terms.items()}
+            return idx, terms
 
         # the candidate is bound by the facts: distinct evidence atoms (u, w) per candidate
         atoms_by_c: dict[int, set[tuple[int, int]]] = defaultdict(set)
-        for g in groundings:
-            if ea not in g or eb not in g:
-                return None
-            c, u, w = g[free], g[ea], g[eb]
+
+        def add(c: int, u: int, w: int) -> None:
             query_atom = (entity, c) if direction == "o" else (c, entity)
-            if ev_rel == relation and (u, w) == query_atom:
-                continue
-            atoms_by_c[c].add((u, w))
+            if not (ev_rel == relation and (u, w) == query_atom):
+                atoms_by_c[c].add((u, w))
+
+        free_side = self._connected(fact_atoms, free)
+        ev_dir = "o"           # evidence query anchored on the query's known side: (u, ev, ?) or (?, ev, w)
+        if any(known in a[1:] for a in free_side):
+            # one piece: X and Y are linked by facts, ground everything from X = entity
+            for g in groundings:
+                if ea not in g or eb not in g:
+                    return None
+                add(g[free], g[ea], g[eb])
+        else:
+            # two pieces linked only through the evidence atom: the X side is grounded from
+            # X = entity (per query), the Y side from the facts alone (once per rule, cached)
+            known_side = [a for a in fact_atoms if a not in free_side]
+            left_vars = {known} | {v for a in known_side for v in a[1:]}
+            right_vars = {free} | {v for a in free_side for v in a[1:]}
+            ev_left = [v for v in (ea, eb) if v in left_vars]
+            ev_right = [v for v in (ea, eb) if v not in left_vars]
+            if eb in left_vars and ea not in left_vars:
+                ev_dir = "s"
+            if not all(v in right_vars for v in ev_right):
+                return None
+            left = {tuple(g[v] for v in ev_left)
+                    for g in islice(self._ground(known_side, {known: entity}), self.max_groundings)}
+            if not left:
+                return None
+            key = (rule, direction)
+            if key not in self._free_side:
+                self._free_side[key] = {(g[free], tuple(g[v] for v in ev_right))
+                                        for g in islice(self._ground(free_side, {}), self.max_groundings)}
+            n_pairs = 0
+            for c, right in self._free_side[key]:
+                for lv in left:
+                    values = dict(zip(ev_left, lv)) | dict(zip(ev_right, right))
+                    add(c, values[ea], values[eb])
+                    n_pairs += 1
+                if n_pairs >= self.max_groundings:
+                    break
         if not atoms_by_c:
             return None
-        us = sorted({u for atoms in atoms_by_c.values() for u, _ in atoms})
-        u_index = {u: i for i, u in enumerate(us)}
-        rows = self.rows(ev_rel, "o", us)
+        # ev_dir "o": row of (u, ev, ?) read at w;  "s": row of (?, ev, w) read at u
+        anchors = sorted({(u if ev_dir == "o" else w) for atoms in atoms_by_c.values() for u, w in atoms})
+        a_index = {e: i for i, e in enumerate(anchors)}
+        rows = self.rows(ev_rel, ev_dir, anchors)
         cand, ui, wi = [], [], []
         for c, atoms in atoms_by_c.items():
             for u, w in atoms:
+                anchor, target = (u, w) if ev_dir == "o" else (w, u)
                 cand.append(c)
-                ui.append(u_index[u])
-                wi.append(w)
+                ui.append(a_index[anchor])
+                wi.append(target)
         cand_t, ui_t, wi_t = torch.tensor(cand), torch.tensor(ui), torch.tensor(wi)
         counts = torch.zeros(self.n, dtype=torch.float64).index_add_(0, cand_t, torch.ones(len(cand), dtype=torch.float64))
         idx = torch.nonzero(counts > 0).squeeze(1)
