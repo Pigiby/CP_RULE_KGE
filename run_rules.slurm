@@ -1,4 +1,3 @@
-cat > run_rules.slurm <<'EOF'
 #!/bin/bash
 #SBATCH --job-name=rules
 #SBATCH --account=ec12
@@ -20,7 +19,5 @@ echo "Task $SLURM_ARRAY_TASK_ID: $DATASET on $(hostname)"
 
 for LEARNER in amie anyburl; do
     echo "=============== $DATASET / $LEARNER ==============="
-    python src/rule_learner.py --dataset "$DATASET" --learner "$LEARNER"
+    python -u src/rule_learner.py --dataset "$DATASET" --learner "$LEARNER"
 done
-EOF
-cat run_rules.slurm        # controlla che sia tutto
