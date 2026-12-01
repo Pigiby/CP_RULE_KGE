@@ -146,3 +146,30 @@ Each line has four tab-separated columns:
 | rule | `head <= body`; X and Y are the head variables, A, B, ... body-only variables |
 
 If the confidence shows a decimal comma (`0,883671`), Java used a non-English locale. `read_rules` handles that. To get a decimal point, add `-Duser.language=en` and `-Duser.country=US` to `java_options` in the learner config.
+
+## KGE models
+
+`src/model_manager.py` gives a LibKGE model (`transe`, `rotate`, `complex`, `distmult`, `conve`, `rescal`) for a `DataManager` split. All settings and the checkpoint / config URLs are in `configs/models/models.json`.
+
+- **original split** (`retrain: false`): the pretrained LibKGE checkpoint is downloaded to `models/pretrained/<dataset>-<model>/`.
+- **transductive split** (or `retrain: true`): the model is trained from scratch on the split's `train`, with the hyper-parameters of the pretrained LibKGE config, early-stopped on `valid`. Runs go to `models/trained/<split>/<dataset>/<model>/<timestamp>/`; the latest finished run is reused unless `overwrite: true`.
+
+The split is written in LibKGE format to `splits/<split>/<dataset>/libkge/`, with the entity and relation ids of `kge/data/<dataset>`.
+
+```bash
+python src/model_manager.py --dataset wnrr --model transe --split original
+python src/model_manager.py --dataset wnrr --model transe --split transductive --max-epochs 50
+```
+
+```python
+from data_manager import DataManager, DEFAULT_RATIOS
+from model_manager import ModelManager
+
+data = DataManager("wnrr", ratios=DEFAULT_RATIOS)
+manager = ModelManager("transe", data)
+model = manager.load()
+scores = model.score_spo(*manager.to_ids(data["test"][:10]).T, direction="o")
+```
+
+yago3-10 only has a pretrained `complex` in LibKGE, so the other models have no hyper-parameters for it.
+

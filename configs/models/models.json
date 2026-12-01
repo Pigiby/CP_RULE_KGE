@@ -1,0 +1,170 @@
+{
+  "settings": {
+    "datasets": [
+      "fb15k",
+      "fb15k-237",
+      "wn18",
+      "wnrr",
+      "yago3-10"
+    ],
+    "models": [
+      "transe",
+      "rotate",
+      "complex",
+      "distmult",
+      "conve",
+      "rescal"
+    ],
+    "pretrained_dir": "models/pretrained",
+    "trained_dir": "models/trained",
+    "device": "auto",
+    "retrain": false,
+    "max_epochs": null,
+    "overwrite": false
+  },
+  "settings_help": {
+    "pretrained_dir": "downloaded checkpoints and configs: <pretrained_dir>/<dataset>-<model>/{checkpoint.pt, config.yaml}",
+    "trained_dir": "our training runs: <trained_dir>/<split_name>/<dataset>/<model>/<timestamp>/",
+    "device": "auto | cpu | cuda | cuda:0 (auto = cuda if available)",
+    "retrain": "false = original split uses the pretrained LibKGE checkpoint; true = train it from scratch also on the original split. The transductive split is always trained.",
+    "max_epochs": "null = train.max_epochs of the pretrained config",
+    "overwrite": "false = reuse the latest finished training run; true = always train again"
+  },
+  "models": {
+    "fb15k": {
+      "rescal": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-rescal.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-rescal.yaml",
+        "training": "NegSamp-kl"
+      },
+      "transe": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-transe.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-transe.yaml",
+        "training": "NegSamp-bce"
+      },
+      "distmult": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-distmult.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-distmult.yaml",
+        "training": "1vsAll-kl"
+      },
+      "complex": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-complex.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-complex.yaml",
+        "training": "1vsAll-kl"
+      },
+      "conve": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-conve.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-conve.yaml",
+        "training": "KvsAll-bce"
+      },
+      "rotate": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-rotate.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-rotate.yaml",
+        "training": "NegSamp-kl"
+      }
+    },
+    "fb15k-237": {
+      "rescal": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-rescal.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-rescal.yaml",
+        "training": "1vsAll-kl"
+      },
+      "transe": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-transe.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-transe.yaml",
+        "training": "NegSamp-kl"
+      },
+      "distmult": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-distmult.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-distmult.yaml",
+        "training": "NegSamp-kl"
+      },
+      "complex": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-complex.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-complex.yaml",
+        "training": "NegSamp-kl"
+      },
+      "conve": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-conve.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/fb15k-237-conve.yaml",
+        "training": "1vsAll-kl"
+      },
+      "rotate": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-237-rotate.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/fb15k-237-rotate.yaml",
+        "training": "NegSamp-bce"
+      }
+    },
+    "wn18": {
+      "rescal": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-rescal.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-rescal.yaml",
+        "training": "1vsAll-kl"
+      },
+      "transe": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-transe.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-transe.yaml",
+        "training": "NegSamp-bce"
+      },
+      "distmult": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-distmult.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-distmult.yaml",
+        "training": "1vsAll-kl"
+      },
+      "complex": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-complex.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-complex.yaml",
+        "training": "KvsAll-kl"
+      },
+      "conve": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-conve.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-conve.yaml",
+        "training": "1vsAll-kl"
+      },
+      "rotate": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-rotate.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wn18-rotate.yaml",
+        "training": "NegSamp-kl"
+      }
+    },
+    "wnrr": {
+      "rescal": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-rescal.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-rescal.yaml",
+        "training": "KvsAll-kl"
+      },
+      "transe": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-transe.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-transe.yaml",
+        "training": "NegSamp-kl"
+      },
+      "distmult": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-distmult.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-distmult.yaml",
+        "training": "KvsAll-kl"
+      },
+      "complex": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-complex.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-complex.yaml",
+        "training": "1vsAll-kl"
+      },
+      "conve": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-conve.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/iclr2020-models/wnrr-conve.yaml",
+        "training": "KvsAll-kl"
+      },
+      "rotate": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wnrr-rotate.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/wnrr-rotate.yaml",
+        "training": "NegSamp-bce"
+      }
+    },
+    "yago3-10": {
+      "complex": {
+        "url": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/yago3-10-complex.pt",
+        "config": "http://web.informatik.uni-mannheim.de/pi1/libkge-models/yago3-10-complex.yaml",
+        "training": "NegSamp-kl"
+      }
+    }
+  }
+}
