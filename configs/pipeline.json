@@ -1,6 +1,6 @@
 {
   "datasets": ["fb15k", "fb15k-237", "wn18", "wnrr", "yago3-10"],
-  "splits": ["original", "transductive"],
+  "splits": ["original"],
   "models": ["transe", "rotate", "complex", "distmult", "conve", "rescal"],
   "learners": ["amie", "anyburl"],
   "steps": ["rules", "models", "conformal", "diffusion"],

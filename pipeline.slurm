@@ -1,12 +1,16 @@
 #!/bin/bash
 # Whole pipeline for one (dataset, model): rules -> models -> conformal -> diffused conformal (amie + anyburl),
-# on both splits of configs/pipeline.json.
+# on the splits of configs/pipeline.json (now only original; --split transductive for the other).
 #   task = 6 * dataset + model
 #   dataset: 0 fb15k, 1 fb15k-237, 2 wn18, 3 wnrr, 4 yago3-10
 #   model:   0 transe, 1 rotate, 2 complex, 3 distmult, 4 conve, 5 rescal   (yago3-10: only complex = task 26)
 # e.g. --array=18-23 = every model on wnrr, --array=2,8,14,20,26 = complex on every dataset.
-# Mine the rules first (run_rules.slurm): tasks of the same dataset run in parallel and must not
-# mine the same rules files at the same time.
+#   sbatch pipeline.slurm                                   everything (rules already mined: they are reused)
+#   sbatch --array=18-23 pipeline.slurm --split original    extra arguments go to src/pipeline.py
+# If the rules are missing, mine them first (run_rules.slurm): tasks of the same dataset run in
+# parallel and must not mine the same rules files at the same time.
+# A task trains its transductive model if no finished run exists (FINISHED marker in the run folder),
+# then runs conformal and diffusion; finished results are skipped, so a resubmitted task continues.
 # Every step skips what is already on disk. Download the pretrained models / configs first on the
 # login node (compute nodes may have no internet):
 #   python src/model_manager.py --split both --download-only

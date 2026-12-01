@@ -201,8 +201,11 @@ class ModelManager:
         return _download(self.entry["config"], self.pretrained_dir / "config.yaml")
 
     def finished_runs(self) -> list[Path]:
-        """Best checkpoints of finished training runs, oldest first."""
-        return sorted(self.run_dir.glob("*/checkpoint_best.pt")) if self.run_dir.exists() else []
+        """Best checkpoints of finished training runs, oldest first. A run is finished when train()
+        wrote its FINISHED marker: a run killed by the time limit also has a checkpoint_best.pt."""
+        if not self.run_dir.exists():
+            return []
+        return sorted(p for p in self.run_dir.glob("*/checkpoint_best.pt") if (p.parent / "FINISHED").exists())
 
     @property
     def libkge_folder(self) -> Path:
@@ -231,6 +234,7 @@ class ModelManager:
         best = Path(config.checkpoint_file("best"))
         if not best.exists():                           # validation never ran: last checkpoint
             best = Path(config.checkpoint_file(config.last_checkpoint_number()))
+        (Path(config.folder) / "FINISHED").write_text(f"{best.name}\n")
         return best
 
     def load_checkpoint(self, path: str | Path) -> KgeModel:
