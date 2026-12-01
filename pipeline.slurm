@@ -11,7 +11,7 @@
 # parallel and must not mine the same rules files at the same time.
 # A task trains its transductive model if no finished run exists (FINISHED marker in the run folder),
 # then runs conformal and diffusion; finished results are skipped, so a resubmitted task continues.
-# CPU only (normal partition): the models are pretrained / already trained. To train on the
+# CPU only (normal partition, max 5 days): the models are pretrained / already trained. To train on the
 # transductive split use a GPU: sbatch --partition=accel_long --gpus=1 pipeline.slurm --split transductive --device cuda
 # Every step skips what is already on disk. Download the pretrained models / configs first on the
 # login node (compute nodes may have no internet):
@@ -20,7 +20,7 @@
 #SBATCH --account=ec12
 #SBATCH --partition=normal
 #SBATCH --array=0-23,26
-#SBATCH --time=7-00:00:00
+#SBATCH --time=5-00:00:00
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=128G
 #SBATCH --output=logs/%x_%A_%a.out
