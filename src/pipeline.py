@@ -4,8 +4,8 @@
     2. models     KGE models: pretrained on the original split, trained on the other splits
                   (only if no finished training run exists)
     3. conformal  split CP with aps and 1 - p: coverage and efficiency over n_runs runs
-    4. diffusion  diffused CP with the swap rules of every learner, for every confidence
-                  threshold of diffusion.json (min_confidences), beta selected on valid
+    4. diffusion  diffused CP with rule evidence (every body position, ranked by evc / exc) of every
+                  learner, for every (tau_evc, top_k, aggregation) of diffusion.json, beta selected on valid
 
 Every step skips what is already on disk (use --overwrite to recompute the CP results).
 The settings of each step are in its own config: configs/rule_learners/rule_learner.yaml,
@@ -128,7 +128,7 @@ def main() -> None:
         conformal.collect_summaries(ROOT / cp_cfg.get("output_dir", "results/conformal"))
     if "diffusion" in args.steps:
         diffusion.collect_summaries(ROOT / diff_cfg.get("output_dir", "results/diffusion"))
-    print("\ndone: results/conformal/summary.csv and results/diffusion/summary.csv")
+    print(f"\ndone: results/conformal/summary.csv and {diff_cfg.get('output_dir', 'results/diffusion')}/summary.csv")
 
 
 if __name__ == "__main__":

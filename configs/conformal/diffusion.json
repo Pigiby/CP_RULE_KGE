@@ -22,17 +22,22 @@
     "original",
     "transductive"
   ],
-  "min_confidences": [
-    0.0,
-    0.1,
-    0.2,
-    0.3,
-    0.4,
-    0.5,
-    0.6,
-    0.7,
-    0.8,
-    0.9
+  "min_confidence": 0.0,
+  "max_body_length": 2,
+  "tau_evcs": [
+    0.3
+  ],
+  "tau_exc": 0.999,
+  "top_ks": [
+    1,
+    3,
+    5,
+    10
+  ],
+  "aggregations": [
+    "weighted",
+    "max",
+    "noisy_or"
   ],
   "alphas": [
     0.1
@@ -64,7 +69,6 @@
     "calib",
     "test"
   ],
-  "top_k": 3,
   "fact_splits": [
     "train",
     "rule"
@@ -75,20 +79,24 @@
   "max_groundings": 100000,
   "cache_rows": 1000,
   "rules_dir": "rules",
-  "output_dir": "results/diffusion",
+  "output_dir": "results/diffusion_evc",
   "help": {
     "learners": "rules of rules/<split>/<dataset>/original_rules/<learner>_rules.txt (variables only)",
-    "min_confidences": "thresholds of the sweep: at threshold t the swap pairs whose two rules both have confidence >= t; the groundings are computed once, at the lowest threshold",
     "betas": "grid of beta in S_hat = (1 - beta) S + beta DT; beta = 0 is plain conformal prediction",
     "tune_runs": "random halves of valid (calibrate / evaluate) used to select beta: the smallest mean set size",
     "n_runs": "random calibration / test partitions of the pooled calib + test triples for the final results",
-    "top_k": "at every threshold, only the top_k most confident rules of each head relation (all their evidence positions); null = all",
     "fact_splits": "facts used to ground the rules (S~ = 0 for them); never calib / test, to keep exchangeability",
     "filter_splits": "known answers removed from the candidates of a query (as in conformal.json)",
     "max_valid_triples": "subsample of valid for tuning beta (null = all); the rule groundings are the slow part",
     "max_test_triples": "subsample of the pooled calib + test triples (null = all)",
     "max_groundings": "at most this many groundings per (query, rule); low thresholds have many more rules, so lower max_test_triples for fb15k / yago3-10 if it is too slow",
     "cache_rows": "evidence S~ rows kept in memory (each is 2 x num_entities floats)",
-    "output_dir": "<output_dir>/<split>/<dataset>/<model>_<learner>_{tuning,runs,summary}.csv (one block per min_confidence) and <output_dir>/summary.csv"
+    "output_dir": "<output_dir>/<split>/<dataset>/<model>_<learner>_{tuning,runs,summary}.csv (one block per setting) and <output_dir>/summary.csv",
+    "min_confidence": "rules read from the rules file: confidence >= this (only a pre-filter; the selection uses evc / exc)",
+    "max_body_length": "rules with at most this many body atoms (evc / exc of long rules are expensive; prova_transe used 2)",
+    "tau_evcs": "sweep: keep the evidence positions with evc >= tau_evc (eq. 9, src/rule_measures.py)",
+    "tau_exc": "keep the evidence positions with exc >= tau_exc (eq. 10, CWA; in a KG exc ~ 1)",
+    "top_ks": "sweep: per head relation, the top_k rules by their best evc * exc (0 or null = all), with all their kept positions",
+    "aggregations": "sweep: how the rules of a candidate are combined, weight w = best evc of the rule: weighted (sum w DT / sum w), max (1 - max w ev), noisy_or (prod (1 - w ev)), ev = 1 - DT"
   }
 }
